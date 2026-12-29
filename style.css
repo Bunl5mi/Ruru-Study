@@ -41,4 +41,13 @@
 #ruru-study .rs-inner summary:after{content:'＋';opacity:.6}
 #ruru-study .rs-inner[open] summary:after{content:'－'}
 #ruru-study .rs-footer{font-size:10px;letter-spacing:2px;opacity:.45;text-align:center;padding:15px 0 max(5px,env(safe-area-inset-bottom))}
+#ruru-study .rs-field{display:flex;flex-direction:column;gap:8px;margin:15px 0;font-size:13px}
+#ruru-study .rs-api-panel{padding:4px 0 12px}
+#ruru-study .rs-api-panel .rs-select-wrap{margin:6px 0}
+#ruru-study #rs-reference{min-height:230px}
+#ruru-study #rs-reference-count{margin-bottom:10px}
+#ruru-study button:focus-visible{outline:1px solid currentColor;outline-offset:3px}
+#ruru-study .rs-world-input{box-shadow:none}
+#ruru-study .rs-world-input[type=password]{letter-spacing:2px}
+#ruru-study textarea[readonly]{opacity:.88}
 #ruru-study [hidden]{display:none!important}
