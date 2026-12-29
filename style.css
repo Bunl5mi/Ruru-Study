@@ -50,4 +50,11 @@
 #ruru-study .rs-world-input{box-shadow:none}
 #ruru-study .rs-world-input[type=password]{letter-spacing:2px}
 #ruru-study textarea[readonly]{opacity:.88}
+#ruru-study .rs-library-selected{font-size:12px;line-height:1.9;white-space:pre-wrap;padding:4px 0 8px;opacity:.82}
+#ruru-study #rs-library-editor{min-height:300px;max-height:65dvh;line-height:1.8;overscroll-behavior:contain}
+#ruru-study #rs-library-preview,#ruru-study #rs-inspiration{min-height:230px;max-height:65dvh;line-height:1.85}
+#ruru-study .rs-inner .rs-section{padding:12px 0}
+#ruru-study .rs-inner .rs-inner{margin:5px 0}
+#ruru-study #rs-make-inspiration{background:var(--rs-fg);color:var(--SmartThemeBlurTintColor,#fff);font-weight:500;letter-spacing:1px}
+#ruru-study #rs-make-inspiration:disabled{opacity:.45}
 #ruru-study [hidden]{display:none!important}
