@@ -57,4 +57,13 @@
 #ruru-study .rs-inner .rs-inner{margin:5px 0}
 #ruru-study #rs-make-inspiration{background:var(--rs-fg);color:var(--SmartThemeBlurTintColor,#fff);font-weight:500;letter-spacing:1px}
 #ruru-study #rs-make-inspiration:disabled{opacity:.45}
+#ruru-study .rs-feedback{display:block;padding:10px 12px;margin:8px 0 14px;background:var(--rs-bg);border:1px solid var(--rs-line);border-radius:0;font-size:12px;line-height:1.8;white-space:pre-wrap;overflow-wrap:anywhere;scroll-margin:16px}
+#ruru-study .rs-feedback[data-state=success]{border-left:2px solid currentColor}
+#ruru-study .rs-feedback[data-state=error]{border:1px solid currentColor;border-left:3px solid currentColor;font-weight:500}
+#ruru-study .rs-feedback[data-state=working]{opacity:.75}
+#ruru-study #rs-inspiration-feedback+#rs-prepared{margin:10px 0 18px;padding:13px 0;border-top:1px solid var(--rs-line);border-bottom:1px solid var(--rs-line)}
+#ruru-study #rs-prepared,#ruru-study #rs-reference-details,#ruru-study #rs-inspiration-details{scroll-margin:18px}
+#ruru-study #rs-source{min-height:260px;max-height:55dvh;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+#ruru-study #rs-library-save{min-height:44px;font-weight:500}
+#ruru-study #rs-init-error{margin-bottom:16px}
 #ruru-study [hidden]{display:none!important}

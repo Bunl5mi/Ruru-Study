@@ -38,8 +38,9 @@ function settings() {
 
 function saveSettings() {
     const c = context();
-    if (typeof c?.saveSettingsDebounced === 'function') c.saveSettingsDebounced();
-    else if (typeof c?.saveSettings === 'function') c.saveSettings();
+    if (typeof c?.saveSettingsDebounced === 'function') return c.saveSettingsDebounced();
+    if (typeof c?.saveSettings === 'function') return c.saveSettings();
+    throw new Error('当前酒馆未提供扩展设置保存接口，请保留输入框中的内容。');
 }
 
 function currentKey(c = context()) {
@@ -66,6 +67,48 @@ function status(text) {
 
 function report(error) {
     status('书房提示：' + (error?.message || String(error)).slice(0, 450));
+}
+
+function localStatus(id, text, state = 'normal') {
+    const box = el(id);
+    if (!box) return;
+    box.textContent = text;
+    box.dataset.state = state;
+    box.hidden = !text;
+}
+
+async function runNear(id, action) {
+    localStatus(id, '正在处理……', 'working');
+    try {
+        await action();
+    } catch (error) {
+        const message = (error?.message || String(error)).slice(0, 450);
+        localStatus(id, '操作失败 · ' + message, 'error');
+        report(error);
+    }
+}
+
+function showInitError(name, error) {
+    const message = name + '初始化异常：' + (error?.message || String(error)).slice(0, 350);
+    const box = el('init-error');
+    if (box) {
+        box.hidden = false;
+        box.textContent += (box.textContent ? '\n' : '') + message;
+    }
+    if (name === '私人审美库与灵感室' || name === '书房操作' || name === '聊天资料') {
+        localStatus('library-feedback', message, 'error');
+        localStatus('inspiration-feedback', message, 'error');
+    }
+}
+
+function initPart(name, action) {
+    try {
+        action();
+        return true;
+    } catch (error) {
+        showInitError(name, error);
+        return false;
+    }
 }
 
 function clamp(value, min, max, fallback) {
@@ -191,6 +234,7 @@ async function restoreSelection(session, key) {
 }
 
 function invalidateMaterial() {
+    if (draft?.kind === 'inspiration') localStatus('inspiration-feedback', '阅读资料已变化，请重新准备灵感交流。');
     draft = null;
     el('source').value = '';
     el('prepared').hidden = true;
@@ -388,24 +432,61 @@ function bindLibrary() {
     el('library-cross').checked = !!s.libraryCross;
     el('library-count').value = s.libraryCount;
     el('library-budget').value = s.libraryBudget;
-    el('library-save').onclick = () => run(() => {
-        const value = el('library-editor').value.trim();
+    el('library-save').onclick = () => runNear('library-feedback', async () => {
+        const editor = el('library-editor');
+        const value = editor.value.trim();
+        const state = settings();
+        if (value.length > 180000) throw new Error('藏书超过18万字符，请精简后保存。');
         const items = parseLibrary(value);
-        if (value && (!value.startsWith('@@') || !items.length)) throw new Error('请使用 @@标题|人物姓名 开始每份收藏，并在下一行填写正文。');
-        if (value && items.length !== value.split(/^@@/m).length - 1) throw new Error('部分收藏缺少正文，请检查每份收藏的标题和内容。');
-        if (value.length > 180000) throw new Error('藏书超过18万字符，请分批精简后保存。');
-        if (s.libraryText && value !== s.libraryText && !globalThis.confirm('保存将替换酒馆中已有的私人审美库，是否继续？')) return;
-        s.libraryText = value;
-        saveSettings();
-        libraryOffset = 0;
-        updateLibrary();
-        status('私人审美库已提交保存，共 ' + items.length + ' 份。未调用模型。');
+        if (value && (!value.startsWith('@@') || !items.length)) throw new Error('没有识别出收藏。请确认第一行是 @@标题|人物姓名，下一行是正文。');
+        const headers = value.match(/^@@/gm) || [];
+        if (value && items.length !== headers.length) throw new Error('识别到 ' + headers.length + ' 个标题，但只有 ' + items.length + ' 份有效正文，请检查是否存在空白收藏。');
+        if (!value && !state.libraryText) throw new Error('藏书输入框还是空的，请先粘贴收藏。');
+        if (state.libraryText && value !== state.libraryText && !globalThis.confirm(value ? '保存将替换酒馆中已有的私人审美库，是否继续？' : '输入框为空，继续将清空已有私人藏书。确定吗？')) {
+            localStatus('library-feedback', '已取消保存，原有藏书未更改。');
+            return;
+        }
+        const old = state.libraryText;
+        const button = el('library-save');
+        button.disabled = true;
+        try {
+            state.libraryText = value;
+            try {
+                await saveSettings();
+            } catch (error) {
+                if (state.libraryText === value) state.libraryText = old;
+                throw error;
+            }
+            libraryOffset = 0;
+            const message = '已提交保存 · ' + items.length + ' 份收藏 · ' + value.length + ' 字符';
+            localStatus('library-feedback', message + '\n未调用模型 API。', 'success');
+            status(message + '。未调用模型。');
+            try {
+                updateLibrary();
+                localStatus('library-feedback', message + '\n本次选中 ' + libraryPicks.length + ' 份参考。未调用模型。', 'success');
+            } catch (error) {
+                localStatus('library-feedback', message + '\n参考列表刷新失败：' + (error?.message || String(error)), 'error');
+                report(error);
+            }
+        } finally {
+            button.disabled = busy;
+        }
     });
-    el('library-next').onclick = () => run(() => {
+    el('library-editor').oninput = () => {
+        const value = el('library-editor').value.trim();
+        const count = parseLibrary(value).length;
+        const changed = value !== (settings().libraryText || '');
+        localStatus('library-feedback', '已识别 ' + count + ' 份 · ' + value.length + ' 字符' + (changed ? ' · 尚未保存' : ' · 与已载入内容一致'));
+    };
+    el('library-next').onclick = () => runNear('library-pick-feedback', () => {
+        const before = chosenLibraryText();
         libraryOffset++;
         updateLibrary();
         el('library-view').open = true;
-        status('已更换本次参考片段，不调用模型。');
+        const after = chosenLibraryText();
+        const message = !after ? '没有符合条件的收藏，请检查字符预算和跨人物设置。' : before === after ? '当前条件下没有换到其他片段。' : '已更换参考 · ' + libraryPicks.length + ' 份 · 未调用模型';
+        localStatus('library-pick-feedback', message, after ? 'success' : 'normal');
+        status(message);
     });
     for (const [id, key] of [['library-enabled','libraryEnabled'],['library-cross','libraryCross']]) {
         el(id).onchange = () => run(() => {
@@ -427,14 +508,37 @@ function bindLibrary() {
     el('omit-last').onchange = () => {
         if (draft?.kind === 'inspiration') invalidateMaterial();
     };
-    el('make-inspiration').onclick = () => run(() => prepare('inspiration'));
-    el('only-inspiration').onclick = () => run(() => {
+    el('make-inspiration').onclick = () => runNear('inspiration-feedback', () => {
+        if (busy) throw new Error('书房正在处理其他请求，请稍候。');
+        if (!currentKey()) throw new Error('请先打开一个已经建立的角色单人聊天。');
+        if (worldLoading || restoringWorlds) throw new Error('世界书正在读取，请等待资料恢复完成后再点击。');
+        const state = settings();
+        if (state.libraryEnabled && el('library-editor').value.trim() !== (state.libraryText || '')) throw new Error('私人藏书还有未保存的修改，请先点击「保存私人藏书」。');
+        refreshLibrary();
+        prepare('inspiration');
+        const size = el('source').value.length;
+        const limit = clamp(state.inputLimit, 3000, 60000, 14000);
+        const selected = worldEntries.filter(x => x.selected && x.chatKey === currentKey()).length;
+        const fields = characterFields(context());
+        const hasCharacter = fields.some(x => ['角色描述','角色性格','情景设定','角色深度提示词'].includes(x.name) && x.value);
+        const lines = ['材料已准备 · ' + size + ' / ' + limit + ' 字符', '私人收藏 ' + libraryPicks.length + ' 份 · 世界书 ' + selected + ' 条'];
+        if (state.libraryEnabled && !libraryPicks.length) lines.push('本次没有选中私人收藏，请检查预算或跨人物设置。');
+        if (!hasCharacter && !selected) lines.push('未读取到角色人设，请先检查阅读资料。');
+        if (size > limit) lines.push('材料超出上限，请调整材料字符上限或减少资料。');
+        lines.push('尚未调用 API，请检查下方材料。');
+        localStatus('inspiration-feedback', lines.join('\n'), size > limit || (!hasCharacter && !selected) ? 'error' : 'success');
+        el('inspiration-feedback').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    });
+    el('only-inspiration').onclick = () => runNear('inspiration-note-feedback', () => {
+        if (!notes()?.inspiration) throw new Error('当前聊天还没有已保存的灵感札记，请先生成或保存一份。');
         for (const k of STUDY_TYPES) el('use-' + k).checked = k === 'inspiration';
         el('use-library').checked = false;
         if (injected) removeInjection();
         previewReference();
         el('reference-details').open = true;
         status('已仅选中灵感室。请确认预览后再开启注入。');
+        localStatus('inspiration-note-feedback', '已仅选中灵感札记，尚未开启注入。', 'success');
+        el('reference-details').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     });
 }
 
@@ -642,6 +746,9 @@ function refreshChat() {
     el('interest').value = n?.interest || '';
     el('inspiration').value = n?.inspiration || '';
     el('omit-last').checked = false;
+    localStatus('inspiration-feedback', '点击上方按钮即可预览材料，不调用模型。');
+    localStatus('inspiration-note-feedback', '');
+    localStatus('library-pick-feedback', '');
     el('use-library').checked = false;
     el('use-inspiration').checked = false;
     libraryOffset = 0;
@@ -681,7 +788,12 @@ function prepare(kind) {
     if (source.length > limit) status('材料共 ' + source.length + ' 字符，超过当前上限。\n已保留人物资料，请减少选中的条目或调整材料上限。尚未调用 API。');
     else if (!hasCharacter && !hasWorld) status('没有读取到角色人设。\n建议先在「阅读资料」中加载世界书，再准备材料。尚未调用 API。');
     else status('材料已准备，共 ' + source.length + ' 字符。\n请确认人设是否完整，尚未调用 API。');
-    el('prepared').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    if (kind === 'inspiration') {
+        el('inspiration-feedback').after(el('prepared'));
+    } else {
+        el('prepared-home').after(el('prepared'));
+        el('prepared').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
 }
 
 function setBusy(value) {
@@ -711,6 +823,7 @@ async function generate() {
     if (!globalThis.confirm('将向「' + connection + '」发送已预览的材料及固定工作指令，发起一次可能收费的请求。' + libraryNotice + '\n继续吗？')) return;
     setBusy(true);
     status('正在阅读，请稍候……\n本次只发起一个辅助请求。');
+    if (task.kind === 'inspiration') localStatus('inspiration-feedback', '正在阅读人物与收藏……\n已进入辅助请求流程，请稍候。', 'working');
     try {
         const answer = await request(task.kind, source);
         if (task.key !== currentKey() || task.key !== activeChat || task.session !== worldSession) throw new Error('生成期间切换了聊天，本次结果未写入其他聊天。');
@@ -732,6 +845,11 @@ async function generate() {
         el('prepared').hidden = true;
         draft = null;
         status(STUDY_LABELS[task.kind] + '已完成 · ' + answer.length + ' 字符。' + (lastUsage ? '\n' + lastUsage : ''));
+        if (task.kind === 'inspiration') {
+            localStatus('inspiration-feedback', '灵感交流已完成 · ' + answer.length + ' 字符' + (lastUsage ? '\n' + lastUsage : ''), 'success');
+            localStatus('inspiration-note-feedback', '灵感札记已提交保存，尚未自动开启注入。', 'success');
+            el('inspiration-details').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        }
     } finally {
         setBusy(false);
     }
@@ -831,8 +949,6 @@ function bindIndependent() {
 }
 
 function bind() {
-    bindIndependent();
-    bindLibrary();
     el('make-joint').onclick = () => run(() => prepare('joint'));
     el('make-interest').onclick = () => run(() => prepare('interest'));
     el('preview-reference').onclick = () => run(() => {
@@ -855,8 +971,23 @@ function bind() {
     };
     el('make-first').onclick = () => run(() => prepare('first'));
     el('make-review').onclick = () => run(() => prepare('review'));
-    el('generate').onclick = () => run(generate);
-    el('cancel').onclick = () => { draft = null; el('prepared').hidden = true; el('source').value = ''; status('已取消，没有发送请求。'); };
+    el('generate').onclick = () => run(async () => {
+        const inspiration = draft?.kind === 'inspiration';
+        try {
+            await generate();
+        } catch (error) {
+            if (inspiration) localStatus('inspiration-feedback', '生成未完成 · ' + (error?.message || String(error)), 'error');
+            throw error;
+        }
+    });
+    el('cancel').onclick = () => {
+        if (draft?.kind === 'inspiration') localStatus('inspiration-feedback', '已取消材料预览，没有发送请求。');
+        draft = null;
+        el('prepared').hidden = true;
+        el('source').value = '';
+        updateCounts();
+        status('已取消，没有发送请求。');
+    };
     el('profiles').onclick = () => run(() => { refreshProfiles(); status('连接配置已刷新。'); });
     el('profile').onchange = () => run(() => { settings().profile = el('profile').value; saveSettings(); status('已选择连接，尚未发送请求。'); });
     for (const [id, min, max] of [['inputLimit',3000,60000],['outputLimit',300,4000],['noteLimit',300,10000]]) {
@@ -877,16 +1008,23 @@ function bind() {
     }
     for (const kind of STUDY_TYPES) {
         el(kind).oninput = updateCounts;
-        el('save-' + kind).onclick = () => run(async () => {
-            await saveNote(kind,el(kind).value.trim());
-            status('札记已提交保存。');
-        });
+        el('save-' + kind).onclick = () => {
+            const action = async () => {
+                const value = el(kind).value.trim();
+                if (!value) throw new Error('札记内容为空。需要删除原札记时请使用「清除」。');
+                await saveNote(kind, value);
+                status('札记已提交保存。');
+                if (kind === 'inspiration') localStatus('inspiration-note-feedback', '灵感札记已提交保存 · ' + value.length + ' 字符', 'success');
+            };
+            return kind === 'inspiration' ? runNear('inspiration-note-feedback', action) : run(action);
+        };
         el('clear-' + kind).onclick = () => run(async () => {
             if (!globalThis.confirm('确认清除当前聊天的这份札记？不会删除小说正文。')) return;
             await saveNote(kind,'');
             el(kind).value = '';
             updateCounts();
             status('这份札记已清除。');
+            if (kind === 'inspiration') localStatus('inspiration-note-feedback', '灵感札记已清除。');
         });
     }
     el('source').oninput = updateCounts;
@@ -932,6 +1070,7 @@ function mount() {
         <div class='rs-body'>
             <div class='rs-caption'>RURU'S STUDY</div>
             <div id='rs-status' class='rs-status' aria-live='polite'>正在打开书房……</div>
+            <div id='rs-init-error' class='rs-feedback' data-state='error' role='alert' hidden></div>
             <div class='rs-row'><span>当前故事</span><strong id='rs-character'></strong></div>
             <details class='rs-inner rs-section' open>
                 <summary>阅读资料 · 人物与世界书</summary>
@@ -959,11 +1098,13 @@ function mount() {
                 <div id='rs-library-info' class='rs-data-info'></div>
                 <div id='rs-library-selected' class='rs-library-selected'></div>
                 <div class='rs-actions'><button id='rs-library-next' type='button'>换一组参考</button></div>
+                <div id='rs-library-pick-feedback' class='rs-feedback' aria-live='polite' hidden></div>
                 <details class='rs-inner' id='rs-library-view'><summary>本次参考原文</summary><textarea id='rs-library-preview' readonly></textarea></details>
                 <details class='rs-inner'><summary>编辑私人藏书</summary>
                     <div class='rs-desc'>每份收藏以 @@标题|人物姓名 开头，下一行填写原文。不同人物可用顿号分隔。整份选择，不拆散片段。</div>
                     <textarea id='rs-library-editor' class='rs-library-editor' placeholder='@@收藏标题|人物姓名&#10;喜欢的小说片段或文学交流……' spellcheck='false'></textarea>
                     <div class='rs-actions'><button id='rs-library-save' type='button'>保存私人藏书</button></div>
+                    <div id='rs-library-feedback' class='rs-feedback' aria-live='polite'>正在载入私人藏书……</div>
                 </details>
                 <div class='rs-desc'>收藏只在灵感室中默认使用。正文直接参考需另外勾选。人物匹配依据角色名称与收藏标签，别名可能需要手动确认。</div>
             </div>
@@ -973,8 +1114,10 @@ function mount() {
                 <label class='rs-row'><span>重写时略过末尾一篇回复</span><input id='rs-omit-last' type='checkbox'></label>
                 <span class='rs-mini'>仅影响灵感室阅读材料，不删除聊天，不改变酒馆正式历史。</span>
                 <div class='rs-actions'><button id='rs-make-inspiration' type='button'>准备灵感交流</button></div>
+                <div id='rs-inspiration-feedback' class='rs-feedback' aria-live='polite'>正在初始化灵感室……</div>
                 <details class='rs-inner' id='rs-inspiration-details'><summary>灵感札记</summary><textarea id='rs-inspiration' placeholder='这里等着一些新鲜的发现。'></textarea><span id='rs-inspiration-count' class='rs-mini'></span><div class='rs-actions'><button id='rs-save-inspiration' type='button'>保存</button><button id='rs-clear-inspiration' type='button'>清除</button></div></details>
                 <div class='rs-actions'><button id='rs-only-inspiration' type='button'>仅选择灵感札记</button></div>
+                <div id='rs-inspiration-note-feedback' class='rs-feedback' aria-live='polite' hidden></div>
             </div>
             <details class='rs-inner rs-section'>
                 <summary>原有阅读工具</summary>
@@ -1003,6 +1146,7 @@ function mount() {
                 <details id='rs-review-details' class='rs-inner'><summary>读后短笺</summary><textarea id='rs-review' placeholder='编辑还没有读过这一章。'></textarea><span id='rs-review-count' class='rs-mini'></span><div class='rs-actions'><button id='rs-save-review' type='button'>保存</button><button id='rs-clear-review' type='button'>清除</button></div></details>
             </div>
             </details>
+            <div id='rs-prepared-home' hidden></div>
             <div id='rs-prepared' class='rs-section' hidden>
                 <div id='rs-prepared-title' class='rs-title'></div>
                 <div class='rs-desc'>包含已选择的世界书条目。可检查、补充或删除私人资料。确认前不调用 API。暂不自动读取其他记忆扩展。</div>
@@ -1055,12 +1199,25 @@ function mount() {
         </div>
     </details>`;
     host.appendChild(root);
-    try {
-        bind();
-        refreshProfiles();
-        refreshChat();
-        registerEvents();
-    } catch (e) { report(e); }
+    const libraryReady = initPart('私人审美库与灵感室', bindLibrary);
+    initPart('书房操作', bind);
+    initPart('独立连接设置', bindIndependent);
+    initPart('连接列表', refreshProfiles);
+    const chatReady = initPart('聊天资料', refreshChat);
+    initPart('聊天切换监听', registerEvents);
+    if (libraryReady) {
+        initPart('私人藏书状态', () => {
+            const value = settings().libraryText || '';
+            localStatus('library-feedback', value ? '已载入 ' + parseLibrary(value).length + ' 份收藏 · ' + value.length + ' 字符' : '尚未保存私人藏书，粘贴后即可自动识别。');
+        });
+    }
+    if (!libraryReady) {
+        localStatus('library-feedback', '藏书初始化失败，请查看书房顶部的异常信息。', 'error');
+        localStatus('inspiration-feedback', '灵感室初始化失败，请查看书房顶部的异常信息。', 'error');
+    } else if (!chatReady) {
+        localStatus('inspiration-feedback', '聊天资料初始化失败，请查看书房顶部的异常信息。', 'error');
+    }
+    if (!el('init-error').hidden) status('书房部分功能初始化异常，请查看下方提示。');
     return true;
 }
 
