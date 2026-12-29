@@ -9,6 +9,10 @@ let activeChat = '';
 let injected = false;
 let draft = null;
 let registered = false;
+let worldEntries = [];
+let worldLoading = false;
+let worldModule = null;
+let worldSession = 0;
 
 function context() {
     return globalThis.SillyTavern?.getContext?.();
@@ -75,17 +79,176 @@ function clean(value) {
 }
 
 function cardText(c) {
-    const card = c.characters?.[c.characterId];
-    if (!card) throw new Error('请先进入一个单人角色聊天。');
+    const fields = characterFields(c);
+    const blocks = fields.filter(x => x.value).map(x => x.name + '：\n' + x.value);
+    const chosen = worldEntries.filter(x => x.selected && x.chatKey === currentKey(c));
+    if (chosen.length) {
+        blocks.push('【已选择的世界书资料】\n' + chosen.map(x => '〔' + x.title + '〕\n' + x.content).join('\n\n'));
+    }
+    return blocks.join('\n\n');
+}
+
+function stringValue(value) {
+    return typeof value === 'string' ? value.trim() : '';
+}
+
+function characterFields(c) {
+    const card = c?.characters?.[c.characterId];
+    if (!card) return [];
     const data = card.data || {};
+    let formatted = {};
+    try {
+        if (typeof c.getCharacterCardFields === 'function') {
+            const result = c.getCharacterCardFields();
+            if (result && typeof result === 'object' && typeof result.then !== 'function') formatted = result;
+        }
+    } catch { }
     const fields = [
-        ['人物姓名', card.name || data.name],
-        ['人物资料', data.description || card.description],
-        ['人物性情', data.personality || card.personality],
-        ['故事背景', data.scenario || card.scenario],
-        ['读者人物', c.name1]
+        ['人物姓名', card.name || data.name || c.name2],
+        ['角色描述', data.description || card.description || formatted.description],
+        ['角色性格', data.personality || card.personality || formatted.personality],
+        ['情景设定', data.scenario || card.scenario || formatted.scenario],
+        ['角色深度提示词', data.extensions?.depth_prompt?.prompt || card.extensions?.depth_prompt?.prompt],
+        ['读者姓名', c.name1],
+        ['读者Persona', formatted.persona || formatted.personaDescription || c.powerUserSettings?.persona_description || c.powerUser?.persona_description]
     ];
-    return fields.filter(([, value]) => typeof value === 'string' && value.trim()).map(([name, value]) => name + '：\n' + value.trim()).join('\n\n');
+    return fields.map(([name, value]) => ({ name, value: stringValue(value) }));
+}
+
+function boundWorld(c = context()) {
+    const card = c?.characters?.[c.characterId];
+    return stringValue(card?.data?.extensions?.world || card?.extensions?.world || card?.world);
+}
+
+function updateDataInfo() {
+    if (!root) return;
+    const c = context();
+    const fields = characterFields(c);
+    const chosen = worldEntries.filter(x => x.selected && x.chatKey === currentKey(c));
+    const count = chosen.reduce((sum, x) => sum + x.content.length, 0);
+    const lines = fields.map(x => x.name + '　' + x.value.length + ' 字符');
+    lines.push('世界书　' + chosen.length + ' 条 · ' + count + ' 字符');
+    const total = fields.reduce((sum, x) => sum + x.value.length, 0) + count;
+    lines.push('人物资料合计　' + total + ' 字符');
+    el('data-info').textContent = lines.join('\n');
+    el('world-count').textContent = '已选择 ' + chosen.length + ' / ' + worldEntries.length + ' 条，共 ' + count + ' 字符';
+    const name = boundWorld(c);
+    el('bound-world').textContent = name ? '角色绑定：' + name : '未在角色卡中发现绑定世界书，可在下方填写名称。';
+}
+
+function invalidateMaterial() {
+    draft = null;
+    el('source').value = '';
+    el('prepared').hidden = true;
+    updateCounts();
+}
+
+function renderWorlds() {
+    const list = el('world-list');
+    list.replaceChildren();
+    for (const entry of worldEntries) {
+        const row = document.createElement('label');
+        row.className = 'rs-world-item';
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.checked = entry.selected;
+        checkbox.disabled = busy || worldLoading;
+        checkbox.onchange = () => {
+            entry.selected = checkbox.checked;
+            invalidateMaterial();
+            updateDataInfo();
+        };
+        const info = document.createElement('span');
+        info.className = 'rs-world-info';
+        const title = document.createElement('span');
+        title.className = 'rs-world-label';
+        title.textContent = entry.title;
+        const meta = document.createElement('span');
+        meta.className = 'rs-world-meta';
+        meta.textContent = (entry.constant ? '常驻' : '条件') + ' · 排序 ' + entry.order + ' · ' + entry.content.length + ' 字符 · ' + entry.book;
+        info.append(title, meta);
+        row.append(checkbox, info);
+        list.appendChild(row);
+    }
+    updateDataInfo();
+}
+
+async function getWorldLoader() {
+    const c = context();
+    if (typeof c?.loadWorldInfo === 'function') return name => c.loadWorldInfo(name);
+    if (!worldModule) {
+        try {
+            worldModule = await import('../../../world-info.js');
+        } catch { }
+    }
+    if (typeof worldModule?.loadWorldInfo === 'function') return name => worldModule.loadWorldInfo(name);
+    throw new Error('当前酒馆未找到可用的世界书读取接口。请将这条提示截图给我。');
+}
+
+async function loadBook(name) {
+    if (busy || worldLoading) return;
+    const book = stringValue(name);
+    if (!book) throw new Error('未找到绑定世界书，请输入已有世界书的准确名称。');
+    const key = currentKey();
+    if (!key || key !== activeChat) throw new Error('请先进入当前角色的单人聊天。');
+    const session = worldSession;
+    worldLoading = true;
+    el('load-bound').disabled = true;
+    el('load-custom').disabled = true;
+    status('正在读取世界书：' + book + '\n不会调用模型 API。');
+    try {
+        const load = await getWorldLoader();
+        const result = await load(book);
+        if (session !== worldSession || key !== currentKey()) return;
+        if (!result || !result.entries || typeof result.entries !== 'object') throw new Error('没有读取到「' + book + '」的条目，请确认世界书名称或绑定情况。');
+        const all = Object.entries(result.entries);
+        const oldSelection = new Map(worldEntries.filter(x => x.book === book).map(x => [x.id, x.selected]));
+        const added = [];
+        let disabledCount = 0;
+        for (const [uid, value] of all) {
+            if (!value || typeof value !== 'object') continue;
+            if (value.disable === true || value.disabled === true || value.enabled === false) {
+                disabledCount++;
+                continue;
+            }
+            const content = stringValue(value.content);
+            if (!content) continue;
+            const id = String(value.uid ?? uid);
+            const constant = value.constant === true;
+            const keys = Array.isArray(value.key) ? value.key.join('、') : '';
+            const order = Number(value.order);
+            added.push({
+                id,
+                book,
+                chatKey: key,
+                title: stringValue(value.comment) || keys || '条目 ' + id,
+                content,
+                order: Number.isFinite(order) ? order : 100,
+                constant,
+                selected: oldSelection.has(id) ? oldSelection.get(id) : constant
+            });
+        }
+        worldEntries = worldEntries.filter(x => x.book !== book).concat(added);
+        worldEntries.sort((a, b) => b.order - a.order);
+        invalidateMaterial();
+        status('已读取「' + book + '」\n可用 ' + added.length + ' 条，排除禁用 ' + disabledCount + ' 条。\n常驻条目默认勾选，条件条目请按需选择。');
+    } finally {
+        worldLoading = false;
+        el('load-bound').disabled = busy;
+        el('load-custom').disabled = busy;
+        renderWorlds();
+    }
+}
+
+function selectWorlds(mode) {
+    if (busy || worldLoading) return;
+    for (const item of worldEntries) {
+        if (mode === 'constant') item.selected = item.constant;
+        else if (mode === 'none') item.selected = false;
+        else if (mode === 'all') item.selected = true;
+    }
+    invalidateMaterial();
+    renderWorlds();
 }
 
 function chatParts(c) {
@@ -105,26 +268,25 @@ function chatParts(c) {
 function material(kind) {
     const c = context();
     if (!currentKey(c)) throw new Error('请打开一个已经建立的单人聊天。');
-    const s = settings();
-    const limit = clamp(s.inputLimit, 3000, 60000, 14000);
+    if (worldLoading) throw new Error('世界书正在读取，请稍候。');
+    const limit = clamp(settings().inputLimit, 3000, 60000, 14000);
     const p = chatParts(c);
     const card = cardText(c);
-    let text;
+    const sections = [];
+    const add = (title, value) => {
+        if (value && value.trim()) sections.push('【' + title + '】\n' + value.trim());
+    };
+    add('人物与故事资料', card);
     if (kind === 'first') {
-        const opening = clean(p.opening?.mes || '');
-        const latest = clean(p.latestUser?.mes || '');
-        const current = p.latest && p.latest !== p.opening ? clean(p.latest.mes) : '';
-        text = '【人物与故事资料】\n' + excerpt(card, Math.floor(limit * 0.48)) + '\n\n【原始开场】\n' + excerpt(opening, Math.floor(limit * 0.25)) + '\n\n【最近正文节选】\n' + excerpt(current, Math.floor(limit * 0.15)) + '\n\n【读者最近输入】\n' + excerpt(latest, Math.floor(limit * 0.1));
+        add('原始开场', clean(p.opening?.mes || ''));
+        if (p.latest && p.latest !== p.opening) add('最近正文节选', excerpt(clean(p.latest.mes), Math.min(3000, Math.floor(limit * 0.18))));
+        add('读者最近输入', clean(p.latestUser?.mes || ''));
     } else {
         if (!p.latest || !p.previousUser) throw new Error('请在已经有一轮小说回复的聊天中使用读后。');
-        const story = clean(p.latest.mes);
-        const input = clean(p.previousUser.mes);
-        const biography = excerpt(card, Math.floor(limit * 0.28));
-        const user = excerpt(input, Math.floor(limit * 0.12));
-        const remaining = Math.max(800, limit - biography.length - user.length - 150);
-        text = '【人物与故事资料】\n' + biography + '\n\n【对应的读者输入】\n' + user + '\n\n【待评论的实际小说】\n' + excerpt(story, remaining);
+        add('对应的读者输入', clean(p.previousUser.mes));
+        add('待评论的实际小说', clean(p.latest.mes));
     }
-    return text.slice(0, limit);
+    return sections.join('\n\n');
 }
 
 function profiles(c = context()) {
@@ -178,7 +340,10 @@ async function request(kind, source) {
 function updateCounts() {
     el('first-count').textContent = el('first').value.length + ' 字符';
     el('review-count').textContent = el('review').value.length + ' 字符';
-    el('source-count').textContent = el('source').value.length + ' 字符，不含固定工作指令';
+    const size = el('source').value.length;
+    const max = clamp(settings().inputLimit, 3000, 60000, 14000);
+    el('source-count').textContent = size + ' / ' + max + ' 字符，不含固定工作指令' + (size > max ? ' · 超出上限，暂不可发送' : '');
+    el('generate').disabled = busy || size > max || size === 0;
 }
 
 function removeInjection() {
@@ -234,6 +399,10 @@ function refreshChat() {
     removeInjection();
     const c = context();
     activeChat = currentKey(c);
+    worldSession++;
+    worldEntries = [];
+    el('world-name').value = '';
+    renderWorlds();
     const n = notes(c);
     el('first').value = n?.first || '';
     el('review').value = n?.review || '';
@@ -256,13 +425,19 @@ function prepare(kind) {
     el('prepared').hidden = false;
     el('prepared-title').textContent = kind === 'first' ? '初识 · 待发送材料' : '读后 · 待发送材料';
     updateCounts();
-    status('材料已准备，可以直接确认，也可以先编辑。尚未调用 API。');
+    const limit = clamp(settings().inputLimit, 3000, 60000, 14000);
+    const hasCharacter = characterFields(context()).some(x => ['角色描述', '角色性格', '情景设定', '角色深度提示词'].includes(x.name) && x.value);
+    const hasWorld = worldEntries.some(x => x.selected);
+    if (source.length > limit) status('材料共 ' + source.length + ' 字符，超过当前上限。\n已保留人物资料，请减少选中的条目或调整材料上限。尚未调用 API。');
+    else if (!hasCharacter && !hasWorld) status('没有读取到角色人设。\n建议先在「阅读资料」中加载世界书，再准备材料。尚未调用 API。');
+    else status('材料已准备，共 ' + source.length + ' 字符。\n请确认人设是否完整，尚未调用 API。');
     el('prepared').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 
 function setBusy(value) {
     busy = value;
     root.querySelectorAll('button,select,input,textarea').forEach(x => { x.disabled = value; });
+    if (!value) updateCounts();
 }
 
 async function generate() {
@@ -300,6 +475,20 @@ async function run(action) {
 }
 
 function bind() {
+    el('load-bound').onclick = () => run(() => loadBook(boundWorld()));
+    el('load-custom').onclick = () => run(() => loadBook(el('world-name').value));
+    el('world-constant').onclick = () => selectWorlds('constant');
+    el('world-none').onclick = () => selectWorlds('none');
+    el('world-all').onclick = () => {
+        if (globalThis.confirm('全选会包含尚未触发的条件条目，可能涉及隐藏剧情或额外费用。是否继续？')) selectWorlds('all');
+    };
+    el('world-clear').onclick = () => {
+        if (busy || worldLoading) return;
+        worldEntries = [];
+        invalidateMaterial();
+        renderWorlds();
+        status('已清空书房临时读取的世界书。原世界书未被修改。');
+    };
     el('make-first').onclick = () => run(() => prepare('first'));
     el('make-review').onclick = () => run(() => prepare('review'));
     el('generate').onclick = () => run(generate);
@@ -314,6 +503,7 @@ function bind() {
             el(id).value = v;
             saveSettings();
             if (injected && id === 'noteLimit') applyInjection();
+            updateCounts();
         });
     }
     for (const kind of ['first','review']) {
@@ -373,6 +563,20 @@ function mount() {
             <div class='rs-caption'>RURU'S STUDY</div>
             <div id='rs-status' class='rs-status' aria-live='polite'>正在打开书房……</div>
             <div class='rs-row'><span>当前故事</span><strong id='rs-character'></strong></div>
+            <details class='rs-inner rs-section' open>
+                <summary>阅读资料 · 人物与世界书</summary>
+                <div id='rs-data-info' class='rs-data-info'></div>
+                <div id='rs-bound-world' class='rs-desc'></div>
+                <div class='rs-actions'><button id='rs-load-bound' type='button'>读取角色绑定世界书</button></div>
+                <input id='rs-world-name' class='rs-world-input' type='text' placeholder='其他世界书名称（不含 .json）' autocomplete='off'>
+                <div class='rs-actions'><button id='rs-load-custom' type='button'>添加指定世界书</button></div>
+                <div class='rs-desc'>仅载入酒馆已有资料，不调用模型。可添加多本世界书，按排序值从高到低排列。常驻条目默认勾选，条件条目手动选择。</div>
+                <div class='rs-actions'><button id='rs-world-constant' type='button'>仅常驻</button><button id='rs-world-all' type='button'>全部选择</button><button id='rs-world-none' type='button'>全部取消</button></div>
+                <div id='rs-world-list' class='rs-world-list'></div>
+                <span id='rs-world-count' class='rs-mini'></span>
+                <div class='rs-actions'><button id='rs-world-clear' type='button'>清空已读取资料</button></div>
+                <div class='rs-desc'>此处只选择书房阅读的资料，不改变酒馆世界书设置。切换聊天或刷新后需要重新读取。</div>
+            </details>
             <div class='rs-section'>
                 <div class='rs-title'>01　初识</div>
                 <div class='rs-desc'>第一次遇见这些人，听听小说家认识了怎样的人。</div>
@@ -387,7 +591,7 @@ function mount() {
             </div>
             <div id='rs-prepared' class='rs-section' hidden>
                 <div id='rs-prepared-title' class='rs-title'></div>
-                <div class='rs-desc'>可检查、补充或删除私人资料。确认前不调用 API。此处不自动读取动态世界书及其他记忆扩展。</div>
+                <div class='rs-desc'>包含已选择的世界书条目。可检查、补充或删除私人资料。确认前不调用 API。暂不自动读取其他记忆扩展。</div>
                 <textarea id='rs-source' rows='10'></textarea>
                 <span id='rs-source-count' class='rs-mini'></span>
                 <div class='rs-actions'><button id='rs-generate' type='button'>确认生成</button><button id='rs-cancel' type='button'>取消</button></div>
@@ -401,13 +605,13 @@ function mount() {
             </div>
             <details class='rs-inner rs-section'><summary>连接与用量设置</summary>
                 <div class='rs-desc'>辅助模型使用已保存的酒馆连接配置。书房不另外记录 API 密钥。</div>
-                <select id='rs-profile'></select>
+                <div class='rs-select-wrap'><select id='rs-profile'></select></div>
                 <div class='rs-actions'><button id='rs-profiles' type='button'>刷新连接列表</button></div>
                 <span id='rs-profile-info' class='rs-mini'></span>
                 <label class='rs-row'><span>材料字符上限</span><input id='rs-inputLimit' type='number' min='3000' max='60000' inputmode='numeric'></label>
                 <label class='rs-row'><span>请求输出 Token</span><input id='rs-outputLimit' type='number' min='300' max='4000' inputmode='numeric'></label>
                 <label class='rs-row'><span>札记注入字符上限</span><input id='rs-noteLimit' type='number' min='300' max='10000' inputmode='numeric'></label>
-                <div class='rs-desc'>字符数不等于 Token 数。输出限制是向接口提出的请求值，最终用量以实际 API 计费为准。材料过长将自动截取并标记。</div>
+                <div class='rs-desc'>字符数不等于 Token 数。人物资料超过上限时将暂停发送，不自动截断人设。初识中的最近正文可能使用节选。最终用量以实际 API 计费为准。</div>
                 <div class='rs-actions'><button id='rs-refresh' type='button'>重新读取当前聊天</button></div>
             </details>
             <div class='rs-footer'>RURU · STUDY　/　0.1.0</div>

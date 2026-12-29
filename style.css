@@ -19,7 +19,19 @@
 #ruru-study textarea,#ruru-study select,#ruru-study input[type=number]{font-family:inherit;font-size:16px;border:1px solid var(--rs-line);border-radius:0;color:inherit;background:var(--rs-bg);padding:11px;outline:none;max-width:100%}
 #ruru-study textarea{display:block;width:100%;min-height:165px;line-height:1.75;resize:vertical;margin:10px 0;white-space:pre-wrap}
 #ruru-study textarea:focus,#ruru-study select:focus,#ruru-study input:focus{border-color:currentColor}
-#ruru-study select{width:100%;min-height:44px}
+#ruru-study select{width:100%;min-height:44px;appearance:none!important;-webkit-appearance:none!important;background-image:none!important;background-repeat:no-repeat!important;background-color:var(--rs-bg)!important;padding-right:38px!important;text-overflow:ellipsis}
+#ruru-study .rs-select-wrap{position:relative;width:100%}
+#ruru-study .rs-select-wrap:after{content:'';position:absolute;right:16px;top:50%;width:8px;height:8px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:translateY(-70%) rotate(45deg);pointer-events:none}
+#ruru-study .rs-world-input{display:block;width:100%;font-size:16px;font-family:inherit;color:inherit;background:var(--rs-bg);min-height:44px;border:1px solid var(--rs-line);border-radius:0;padding:10px;outline:none}
+#ruru-study .rs-world-input:focus{border-color:currentColor}
+#ruru-study .rs-world-list{max-height:340px;overflow-y:auto;overscroll-behavior:contain;margin:10px 0;-webkit-overflow-scrolling:touch}
+#ruru-study .rs-world-item{display:flex;align-items:flex-start;gap:10px;padding:12px 3px;border-bottom:1px solid var(--rs-line);font-size:13px;line-height:1.6;cursor:pointer}
+#ruru-study .rs-world-item input{margin:2px 0 0;flex-shrink:0}
+#ruru-study .rs-world-info{flex:1;min-width:0;overflow-wrap:anywhere}
+#ruru-study .rs-world-label{display:block;font-weight:500}
+#ruru-study .rs-world-meta{display:block;font-size:11px;opacity:.58;margin-top:3px}
+#ruru-study .rs-data-info{white-space:pre-wrap;font-size:12px;line-height:1.9;opacity:.8;padding:10px;background:var(--rs-bg);margin:10px 0}
+#ruru-study .rs-section button{border-radius:0!important}
 #ruru-study option{background:var(--SmartThemeBlurTintColor,#333);color:var(--rs-fg)}
 #ruru-study input[type=number]{width:108px;min-height:40px}
 #ruru-study input[type=checkbox]{width:20px;height:20px;accent-color:#888;flex-shrink:0}
