@@ -1,0 +1,12 @@
+{
+  "display_name": "莓露露 · 小说家的书房",
+  "loading_order": 100,
+  "requires": [],
+  "optional": [],
+  "js": "index.js",
+  "css": "style.css",
+  "author": "Ruru",
+  "version": "0.1.0",
+  "homePage": "",
+  "auto_update": false
+}

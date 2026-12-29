@@ -1,0 +1,32 @@
+#ruru-study{--rs-fg:var(--SmartThemeBodyColor,#222);--rs-line:rgba(135,135,135,.28);--rs-bg:rgba(135,135,135,.065);color:var(--rs-fg);font-family:inherit;box-sizing:border-box;width:100%;margin:8px 0 16px;overflow-wrap:anywhere}
+#ruru-study *{box-sizing:border-box}
+#ruru-study summary{display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;list-style:none;min-height:50px;padding:12px 10px;user-select:none}
+#ruru-study summary::-webkit-details-marker{display:none}
+#ruru-study .rs-head{display:flex;align-items:center;gap:10px;font-size:15px;font-weight:600;letter-spacing:1px}
+#ruru-study .rs-logo{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+#ruru-study .rs-arrow{font-size:20px;font-weight:300;transition:transform .2s}
+#ruru-study details[open]>.rs-main-summary .rs-arrow{transform:rotate(45deg)}
+#ruru-study .rs-body{padding:0 10px 14px}
+#ruru-study .rs-caption{font-size:10px;letter-spacing:3px;opacity:.52;margin:0 0 16px}
+#ruru-study .rs-section{padding:16px 0;border-top:1px solid var(--rs-line)}
+#ruru-study .rs-title{font-size:14px;font-weight:600;letter-spacing:1px;margin-bottom:7px}
+#ruru-study .rs-desc{font-size:12px;line-height:1.8;opacity:.7;margin:5px 0 11px}
+#ruru-study .rs-row{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:42px;font-size:13px}
+#ruru-study .rs-actions{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+#ruru-study button{appearance:none;flex:1 1 85px;min-height:42px;padding:8px 10px;background:var(--rs-bg);border:1px solid var(--rs-line);border-radius:0;font:inherit;font-size:13px;color:inherit;cursor:pointer;touch-action:manipulation}
+#ruru-study button:active{background:rgba(135,135,135,.2)}
+#ruru-study button:disabled{opacity:.4;cursor:default}
+#ruru-study textarea,#ruru-study select,#ruru-study input[type=number]{font-family:inherit;font-size:16px;border:1px solid var(--rs-line);border-radius:0;color:inherit;background:var(--rs-bg);padding:11px;outline:none;max-width:100%}
+#ruru-study textarea{display:block;width:100%;min-height:165px;line-height:1.75;resize:vertical;margin:10px 0;white-space:pre-wrap}
+#ruru-study textarea:focus,#ruru-study select:focus,#ruru-study input:focus{border-color:currentColor}
+#ruru-study select{width:100%;min-height:44px}
+#ruru-study option{background:var(--SmartThemeBlurTintColor,#333);color:var(--rs-fg)}
+#ruru-study input[type=number]{width:108px;min-height:40px}
+#ruru-study input[type=checkbox]{width:20px;height:20px;accent-color:#888;flex-shrink:0}
+#ruru-study .rs-status{padding:12px;background:var(--rs-bg);font-size:12px;line-height:1.8;border-left:2px solid currentColor;margin:0 0 14px;white-space:pre-wrap}
+#ruru-study .rs-mini{font-size:11px;opacity:.6;line-height:1.7;display:block;overflow-wrap:anywhere}
+#ruru-study .rs-inner summary{padding:8px 0;font-size:13px;min-height:40px}
+#ruru-study .rs-inner summary:after{content:'＋';opacity:.6}
+#ruru-study .rs-inner[open] summary:after{content:'－'}
+#ruru-study .rs-footer{font-size:10px;letter-spacing:2px;opacity:.45;text-align:center;padding:15px 0 max(5px,env(safe-area-inset-bottom))}
+#ruru-study [hidden]{display:none!important}
